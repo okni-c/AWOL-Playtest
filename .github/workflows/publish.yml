@@ -1,0 +1,43 @@
+name: Publish AWOL playtest
+on:
+  push:
+    tags: ['request-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'okni-c/AWOL-Playtest' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Receive the two builds and verify their checksums
+        run: python3 -u .github/receive.py
+      - name: Publish both ZIPs together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME#request-}"
+          latest=$(gh release list --limit 100 --exclude-drafts --exclude-pre-releases --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          promote=true
+          if [[ "$latest" =~ -playtest-([0-9]+)-([0-9]+)$ ]]; then
+            previous="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+            current="${tag##*-playtest-}"
+            if [[ "$(printf '%s\n' "$previous" "${current/-/ }" | sort -k1,1n -k2,2n | tail -1)" != "${current/-/ }" ]]; then
+              promote=false
+            fi
+          fi
+          gh release create "$tag" AWOL-Windows-x64.zip AWOL-macOS-universal.zip SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --latest="$promote" --title "AWOL ${tag%%-playtest-*} · Playtest" --notes-file release.md
+      - name: Remove temporary handoff tags
+        if: always()
+        run: |
+          tag="${GITHUB_REF_NAME#request-}"
+          for prefix in request ready delivery; do
+            ref="refs/tags/$prefix-$tag"
+            if git ls-remote --exit-code origin "$ref" > /dev/null; then
+              git push origin ":$ref"
+            fi
+          done
