@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Receive the two builds and verify their checksums
-        run: python3 -u .github/receive.py
+        run: /usr/bin/python3 -u .github/receive.py
       - name: Publish both ZIPs together
         env:
           GH_TOKEN: ${{ github.token }}
@@ -29,7 +29,9 @@ jobs:
               promote=false
             fi
           fi
-          gh release create "$tag" AWOL-Windows-x64.zip AWOL-macOS-universal.zip SHA256SUMS.txt \
+          assets=(AWOL-Windows-x64.zip AWOL-macOS-universal.zip SHA256SUMS.txt)
+          if [[ -f AWOL-update.json ]]; then assets+=(AWOL-update.json); fi
+          gh release create "$tag" "${assets[@]}" \
             --target "$GITHUB_SHA" --latest="$promote" --title "AWOL ${tag%%-playtest-*} · Playtest" --notes-file release.md
       - name: Remove temporary handoff tags
         if: always()

@@ -84,16 +84,36 @@ def download(folder, name, item):
         return hashlib.file_digest(stream, "sha256").hexdigest() + "  " + filename + "\n"
 
 
+def update_asset(offer, tag, checksums):
+    # The private builder signs the inner game ZIPs. Check both identities
+    # here before including its unchanged signature with the downloads.
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    payload = base64.b64decode(offer["payload"], validate=True)
+    pub = base64.b64decode(Path(".github/update-public.txt").read_text())
+    Ed25519PublicKey.from_public_bytes(pub).verify(base64.b64decode(offer["signature"], validate=True), payload)
+    data = json.loads(payload)
+    expected = {}
+    for line in checksums.splitlines():
+        digest, name = line.split()
+        expected[name] = {"sha256": digest, "size": Path(name).stat().st_size}
+    if data["tag"] != tag or data["files"] != expected or len(expected) != 2:
+        raise ValueError("Update data does not describe this release")
+    Path("AWOL-update.json").write_text(json.dumps(offer, separators=(",", ":")) + "\n")
+    return data["notes"]
+
+
 if __name__ == "__main__":
     tag = os.environ["GITHUB_REF_NAME"].removeprefix("request-")
     if not re.fullmatch(r"v\d+\.\d+\.\d+-playtest-\d+-\d+", tag):
         raise ValueError("Invalid release request")
     with tempfile.TemporaryDirectory() as folder:
         files = receive(Path(folder), tag)
+        update = files.pop("update", None)
         if files.keys() != TARGETS.keys():
             raise ValueError("Both builds are required")
         with ThreadPoolExecutor(max_workers=2) as pool:
             checksums = "".join(pool.map(lambda name: download(Path(folder), name, files[name]), TARGETS))
+    notes = update_asset(update, tag, checksums) if update else ""
     print(checksums)
     Path("SHA256SUMS.txt").write_text(checksums)
     base = f"https://github.com/okni-c/AWOL-Playtest/releases/download/{tag}"
@@ -101,7 +121,9 @@ if __name__ == "__main__":
         f"**[Windows x64]({base}/{WINDOWS}.zip)** · **[Mac, Apple silicon and Intel]({base}/{MAC}.zip)**\n\n"
         "On Windows, extract the whole ZIP and run **AWOL.exe** with **AWOL.pck** beside it. "
         "On Mac, unzip and open **AWOL.app**. Windows builds are unsigned. Mac builds are ad hoc signed and have no Apple notarization.\n\n"
-        "Choose **Begin story** for the opening flight or **Playground** for unsaved exploration. "
+        + (notes + "\n\n" if notes else "")
+        + "Choose **New game** or **Continue** for Compound Raids, or **Playground** for unsaved exploration. "
+        "Build 142 and later check for updates at the title screen. Keep the updater with the game. "
         "See **START-HERE.txt** for controls and **Credits** for notices. "
         "[Send feedback](https://github.com/okni-c/AWOL-Playtest/issues/new) with the release tag and steps to reproduce the issue.\n\n"
         "### SHA-256\n\n```\n" + checksums + "```\n")
